@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Patient Cryobox Catalog</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+body {
+    font-family: "Segoe UI", sans-serif;
+    margin: 40px;
+    background-color: #f4f6f9;
+}
+
+h1 { text-align:center; margin-bottom:30px; }
+
+.section { margin-bottom:40px; text-align:center; }
+
+button {
+    padding:8px 16px;
+    border:none;
+    border-radius:6px;
+    background:#2c3e50;
+    color:white;
+    cursor:pointer;
+    margin:5px;
+}
+
+button:hover { background:#1a242f; }
+
+table {
+    border-collapse:collapse;
+    margin:auto;
+    background:white;
+}
+
+td, th {
+    padding:6px 8px;
+    text-align:center;
+    border:1px solid #ddd;
+}
+
+th { background:#2c3e50; color:white; }
+
+input, select {
+    padding:4px;
+    border-radius:4px;
+    border:1px solid #ccc;
+}
+
+.matrix-wrapper { margin-top:50px; }
+
+.matrix-grid {
+    display:grid;
+    grid-template-columns: repeat(3, auto);
+    gap:40px;
+    justify-content:center;
+}
+
+.matrix-box { text-align:center; }
+
+.matrix-title { font-weight:600; margin-bottom:10px; }
+
+.matrix-table td {
+    width:40px;
+    height:40px;
+    font-size:11px;
+}
+
+.matrix-grey { background:#ecf0f1; }
+.matrix-red { background:#e74c3c; color:white; }
+
+.tab-btn {
+    font-weight:600;
+}
+
+.active-tab {
+    background:#34495e !important;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Patient Cryobox Catalog</h1>
+
+<div class="section">
+<button id="boxTab" class="tab-btn active-tab">📦 Box Manager</button>
+<button id="patientTab" class="tab-btn">🔎 Patient Lookup</button>
+</div>
+
+<div id="boxMode">
+
+<div class="section">
+<label>Upload Excel File:</label>
+<input type="file" id="excelFile" accept=".xlsx">
+</div>
+
+<div class="section">
+<label>Select Box:</label>
+<select id="boxSelect">
+<option value="">-- Select Box --</option>
+</select>
+</div>
+
+<div class="section">
+<h3>Entries in Selected Box</h3>
+<div id="boxTable"></div>
+<br>
+<button id="addPatientBtn">Add New Patient</button>
+<button id="addBuffyBtn">Add Buffy Coat</button>
+</div>
+
+<div class="section">
+<button id="downloadBtn">Download Updated Excel</button>
+</div>
+
+<div class="matrix-wrapper">
+<div id="matrixTitle"></div>
+<div id="matrixContainer"></div>
+</div>
+
+</div>
+
+<div id="patientMode" style="display:none;">
+
+<div class="section">
+<h3>Search Patient</h3>
+<input type="text" id="searchRedcap" placeholder="Enter REDCap Code">
+<button id="searchBtn">Search</button>
+</div>
+
+<div class="section">
+<div id="searchResultsTable"></div>
+</div>
+
+<div class="matrix-wrapper">
+<div class="matrix-grid" id="searchMatrices"></div>
+</div>
+
+</div>
+
+<script>
+
+let workbookData = [];
+let currentBox = "";
+
+const columnOrder = [
+"Box","REDCap Code","Patient","Section",
+"Tissue Type (BM default)","Gender","Age",
+"Clinician","Sample Number","Therapy Stage",
+"Position(s)","Collection Date","Processing Date","Additional Comments"
+];
+
+document.getElementById("excelFile").addEventListener("change", function(e){
+const file = e.target.files[0];
+if(!file) return;
+const reader = new FileReader();
+reader.onload = function(event){
+const data = new Uint8Array(event.target.result);
+const workbook = XLSX.read(data,{type:"array"});
+const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+workbookData = XLSX.utils.sheet_to_json(worksheet);
+populateBoxDropdown();
+};
+reader.readAsArrayBuffer(file);
+});
+
+function populateBoxDropdown(){
+const select = document.getElementById("boxSelect");
+select.innerHTML='<option value="">-- Select Box --</option>';
+[...new Set(workbookData.map(r=>r.Box))].forEach(box=>{
+if(box){
+const option=document.createElement("option");
+option.value=box;
+option.textContent=box;
+select.appendChild(option);
+}
+});
+}
+
+document.getElementById("boxSelect").addEventListener("change",function(){
+if(this.value){
+currentBox = this.value;
+renderMatrix(currentBox);
+}
+});
+
+function renderMatrix(selectedBox){
+
+document.getElementById("matrixTitle").innerText = "Display: " + selectedBox;
+
+const container=document.getElementById("matrixContainer");
+container.innerHTML="";
+const occupied=getOccupiedPositions(selectedBox);
+
+const table=document.createElement("table");
+table.classList.add("matrix-table");
+
+let position=1;
+
+for(let r=0;r<10;r++){
+const tr=document.createElement("tr");
+for(let c=0;c<10;c++){
+const td=document.createElement("td");
+
+if(occupied[position]){
+td.style.backgroundColor = occupied[position].section==="Plasma" ? "#2e86c1" : "#aed6f1";
+td.style.color = occupied[position].section==="Plasma" ? "white" : "#1b4f72";
+td.innerHTML=position+"<br>"+occupied[position].redcap;
+}else{
+td.style.backgroundColor="#ecf0f1";
+td.textContent=position;
+}
+
+tr.appendChild(td);
+position++;
+}
+table.appendChild(tr);
+}
+
+container.appendChild(table);
+renderBoxTable(selectedBox);
+}
+
+function getOccupiedPositions(selectedBox){
+const occupied={};
+workbookData.forEach(row=>{
+if(row.Box===selectedBox && row["Position(s)"]){
+row["Position(s)"].split(",").forEach(r=>{
+if(r.includes("-")){
+const [s,e]=r.split("-").map(Number);
+for(let i=s;i<=e;i++){
+occupied[i]={ redcap:row["REDCap Code"], section:row["Section"] };
+}
+}else{
+occupied[Number(r)]={ redcap:row["REDCap Code"], section:row["Section"] };
+}
+});
+}
+});
+return occupied;
+}
+
+function renderBoxTable(selectedBox){
+const container=document.getElementById("boxTable");
+container.innerHTML="";
+const entries=workbookData.filter(r=>r.Box===selectedBox);
+if(entries.length===0){ container.innerHTML="<p>No entries.</p>"; return; }
+
+const table=document.createElement("table");
+const header=document.createElement("tr");
+
+columnOrder.forEach(col=>{
+const th=document.createElement("th");
+th.textContent=col;
+header.appendChild(th);
+});
+const thDel=document.createElement("th");
+thDel.textContent="Delete";
+header.appendChild(thDel);
+table.appendChild(header);
+
+entries.forEach(row=>{
+const tr=document.createElement("tr");
+
+columnOrder.forEach(col=>{
+const td=document.createElement("td");
+const input=document.createElement("input");
+input.value=row[col]||"";
+input.onchange=function(){ row[col]=input.value; };
+td.appendChild(input);
+tr.appendChild(td);
+});
+
+const tdDelete=document.createElement("td");
+const btn=document.createElement("button");
+btn.textContent="X";
+btn.style.background="red";
+btn.style.color="white";
+btn.onclick=function(){
+const index=workbookData.indexOf(row);
+if(index>-1){
+workbookData.splice(index,1);
+renderMatrix(selectedBox);
+}
+};
+tdDelete.appendChild(btn);
+tr.appendChild(tdDelete);
+
+table.appendChild(tr);
+});
+
+container.appendChild(table);
+}
+
+document.getElementById("addPatientBtn").onclick=function(){
+if(!currentBox) return;
+workbookData.push({
+"Box":currentBox,
+"REDCap Code":"",
+"Patient":"",
+"Section":"Plasma",
+"Tissue Type (BM default)":"BM",
+"Gender":"",
+"Age":"",
+"Clinician":"",
+"Sample Number":"",
+"Therapy Stage":"",
+"Position(s)":"",
+"Collection Date":"",
+"Processing Date":"",
+"Additional Comments":""
+});
+renderMatrix(currentBox);
+};
+
+document.getElementById("addBuffyBtn").onclick=function(){
+if(!currentBox) return;
+const entries=workbookData.filter(r=>r.Box===currentBox);
+if(entries.length===0) return;
+const lastEntry=entries[entries.length-1];
+const newEntry={...lastEntry};
+newEntry["Section"]="Buffy Coat";
+newEntry["Position(s)"]="";
+workbookData.push(newEntry);
+renderMatrix(currentBox);
+};
+
+document.getElementById("downloadBtn").onclick=function(){
+if(workbookData.length===0) return;
+const orderedData=workbookData.map(row=>{
+let ordered={};
+columnOrder.forEach(col=>ordered[col]=row[col]||"");
+return ordered;
+});
+const ws=XLSX.utils.json_to_sheet(orderedData);
+const wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"Sheet1");
+const now=new Date();
+const timestamp=now.toISOString().replace(/[:T]/g,"-").slice(0,16);
+XLSX.writeFile(wb,"patient_catalog_"+timestamp+".xlsx");
+};
+
+document.getElementById("searchBtn").onclick=function(){
+
+const redcap=document.getElementById("searchRedcap").value.trim();
+if(!redcap) return;
+
+const matches=workbookData
+.filter(r=>r["REDCap Code"]===redcap)
+.sort((a,b)=> new Date(a["Collection Date"]) - new Date(b["Collection Date"]));
+
+renderSearchTable(matches);
+renderSearchMatrices(matches);
+};
+
+function renderSearchTable(rows){
+
+const container=document.getElementById("searchResultsTable");
+container.innerHTML="";
+
+if(rows.length===0){
+container.innerHTML="<p>No samples found.</p>";
+return;
+}
+
+const table=document.createElement("table");
+const header=document.createElement("tr");
+
+columnOrder.forEach(col=>{
+const th=document.createElement("th");
+th.textContent=col;
+header.appendChild(th);
+});
+table.appendChild(header);
+
+rows.forEach(row=>{
+const tr=document.createElement("tr");
+columnOrder.forEach(col=>{
+const td=document.createElement("td");
+const input=document.createElement("input");
+input.value=row[col]||"";
+input.onchange=function(){ row[col]=input.value; };
+td.appendChild(input);
+tr.appendChild(td);
+});
+table.appendChild(tr);
+});
+
+container.appendChild(table);
+}
+
+function renderSearchMatrices(rows){
+
+const container=document.getElementById("searchMatrices");
+container.innerHTML="";
+
+const boxes=[...new Set(rows.map(r=>r.Box))];
+
+boxes.forEach(box=>{
+
+const boxDiv=document.createElement("div");
+boxDiv.classList.add("matrix-box");
+
+const title=document.createElement("div");
+title.classList.add("matrix-title");
+title.innerText="Box: "+box;
+boxDiv.appendChild(title);
+
+const table=document.createElement("table");
+table.classList.add("matrix-table");
+
+let position=1;
+
+for(let r=0;r<10;r++){
+const tr=document.createElement("tr");
+for(let c=0;c<10;c++){
+const td=document.createElement("td");
+td.classList.add("matrix-grey");
+
+rows.filter(row=>row.Box===box).forEach(pr=>{
+if(pr["Position(s)"]){
+pr["Position(s)"].split(",").forEach(range=>{
+if(range.includes("-")){
+const [s,e]=range.split("-").map(Number);
+if(position>=s && position<=e){
+td.classList.remove("matrix-grey");
+td.classList.add("matrix-red");
+}
+}else{
+if(position===Number(range)){
+td.classList.remove("matrix-grey");
+td.classList.add("matrix-red");
+}
+}
+});
+}
+});
+
+td.textContent=position;
+tr.appendChild(td);
+position++;
+}
+table.appendChild(tr);
+}
+
+boxDiv.appendChild(table);
+container.appendChild(boxDiv);
+
+});
+}
+
+document.getElementById("boxTab").onclick=function(){
+document.getElementById("boxMode").style.display="block";
+document.getElementById("patientMode").style.display="none";
+this.classList.add("active-tab");
+document.getElementById("patientTab").classList.remove("active-tab");
+};
+
+document.getElementById("patientTab").onclick=function(){
+document.getElementById("boxMode").style.display="none";
+document.getElementById("patientMode").style.display="block";
+this.classList.add("active-tab");
+document.getElementById("boxTab").classList.remove("active-tab");
+};
+
+</script>
+</body>
+</html>
+
